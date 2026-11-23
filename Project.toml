@@ -2,3 +2,9 @@ name = "gcm_splx_diag"
 uuid = "07a9503f-708e-468c-b6e5-3980ba693dd8"
 version = "0.1.0"
 authors = ["Pedro Carvalho <pedro.carvalho@fiberwork.net>"]
+
+[deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+
+[compat]
+LinearAlgebra = "1.12.0"

@@ -5,12 +5,12 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, grid, weights)
     # Número de funções Gumbel
     Ng = length(a)
 
-    Sg = Matrix{Float64}(undef, N, N)
-    hg = Matrix{Float64}(undef, N, N)
-    Vee = Array{Float64, 4}(undef, N, N, N, N)
+    Sg = Matrix{Float64}(undef, Ng, Ng)
+    hg = Matrix{Float64}(undef, Ng, Ng)
+    Veeg = Array{Float64, 4}(undef, Ng, Ng, Ng, Ng)
 
     # Building S and h blocks using diagonal symmetry
-    for u in 1:N, v in 1:u
+    for u in 1:Ng, v in 1:u
         Sg_val = calc_Sg_uv(a[u], b[u], a[v], b[v], grid, weights)
         hg_val = calc_hg_uv(a[u], b[u], a[v], b[v], grid, weights; Z=2.0)
 
@@ -18,34 +18,36 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, grid, weights)
         Sg[u, v], Sg[v, u] = Sg_val, Sg_val
         hg[u, v], hg[v, u] = hg_val, hg_val
     end # uv
-    for u in 1:N, v in 1:u
-        # Lienar index for (u,v), same as counting up all pairs (sum up to (u - 1) plus v)
+    for u in 1:Ng, v in 1:u
+        # Triangular index for (u,v), same as counting up all pairs such that v <= u.
+        # Its a geometric series for the number of elements in each line (below the diagonal):
+        # [sum up to (u - 1)] (number of elements in lines before) plus [v] (number of elements in the current line)
         uv = (u * (u - 1)) ÷ 2 + v
 
-        for m in 1:N, n in 1:m
-            # Linear index for (m,n)
-            mn = (m * (m + 1)) ÷ 2 + n
+        for m in 1:Ng, n in 1:m
+            # Triangular index for (m,n)
+            mn = (m * (m - 1)) ÷ 2 + n
 
             # Calculate only if it is the upper diagonal block of tensor
             if uv >= mn
-                Veeg_val = calc_Veeg_uvmn(
+                veeg_val = calc_Veeg_uvmn(
                     a[u], b[u], a[v], b[v],
                     a[m], b[m], a[n], b[n],
                     grid, weights
                 )
 
                 # Assing all symmetric elements
-                Vee[u, v, m, n] = v_val
+                Veeg[u, v, m, n] = veeg_val
                 # m|n permutation
-                Vee[u, v, n, m] = v_val
+                Veeg[u, v, n, m] = veeg_val
                 # u|v permutations
-                Vee[v, u, m, n] = v_val
-                Vee[v, u, n, m] = v_val
+                Veeg[v, u, m, n] = veeg_val
+                Veeg[v, u, n, m] = veeg_val
                 # uv|mn permutations
-                Vee[m, n, u, v] = v_val
-                Vee[n, m, u, v] = v_val
-                Vee[m, n, v, u] = v_val
-                Vee[n, m, v, u] = v_val
+                Veeg[m, n, u, v] = veeg_val
+                Veeg[n, m, u, v] = veeg_val
+                Veeg[m, n, v, u] = veeg_val
+                Veeg[n, m, v, u] = veeg_val
             end # uv >= mn
         end # mn
     end # uv
@@ -53,8 +55,8 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, grid, weights)
     return Sg, hg, Veeg
 end
 
-function solve_lin_coef(Sg, h, Veeg, max_iters=100, tol=1e-8)
-    N = size(h, 1)
+function solve_lin_coef(Sg, hg, Veeg; max_iters=100, tol=1e-8)
+    N = size(hg, 1)
 
     # Initial guess: Fg = hg
     Fg = copy(hg)
@@ -64,6 +66,7 @@ function solve_lin_coef(Sg, h, Veeg, max_iters=100, tol=1e-8)
     
     # Get 1s coeficients and density matrix
     c = C[:, 1]
+    c ./= sqrt(c' * Sg * c)
     P = 2.0 * (c * c')
 
     E_total_old = 0.0
@@ -77,12 +80,13 @@ function solve_lin_coef(Sg, h, Veeg, max_iters=100, tol=1e-8)
             for m in 1:N, n in 1:N
                 g_uv += P[m, n] * (Veeg[u, v, m, n] - 0.5 * Veeg[u, m, v, n])
             end
-            F[u, v] = += g_uv
+            Fg[u, v] += g_uv
         end
 
         # Solve de equation for new c
         E_val, C = eigen(Fg, Sg)
         c = C[:, 1]
+        c ./= sqrt(c' * Sg * c)
         P = 2.0 * (c * c')
 
         # Calculate energy
@@ -97,5 +101,28 @@ function solve_lin_coef(Sg, h, Veeg, max_iters=100, tol=1e-8)
     end
 
     @warn "SCF did not converge after $max_iters iterations!"
+    print(c)
+    print("\n")
+    print(Sg)
+    print("\n")
+    print(Fg)
+    print("\n")
+    print(E_total_old)
+    print("\n")
     return E_total_old, c
 end
+
+function evaluate_gcm(params::Vector{Float64}, grid, weights)
+    Ng = length(params) ÷ 2
+    a = params[1:Ng]
+    b = params[Ng+1:end]
+
+    if any(a .<= 1e-4)
+        return 1e6, zeros(Ng)
+    end
+
+    Sg, hg, Veeg = build_matrices(a, b, grid, weights)
+    return solve_lin_coef(Sg, hg, Veeg)
+end
+
+objective_energy(params::Vector{Float64}, grid, weights) = first(evaluate_gcm(params, grid, weights))
