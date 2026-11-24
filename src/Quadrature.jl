@@ -9,6 +9,16 @@ struct GridIntegralCache{V<:AbstractVector{Float64}, W<:AbstractVector{Float64},
     Vee_grid::T
 end
 
+function eval_gumbel_matrix(a::AbstractVector{Float64}, b::AbstractVector{Float64}, grid)
+    N = length(grid)
+    Ng = length(a)
+    G = Matrix{Float64}(undef, N, Ng)
+    for u in 1:Ng, i in eachindex(grid)
+        G[i, u] = gumbel(grid[i], a[u], b[u])
+    end
+    return G
+end
+
 # Even-tempered quadrature
 function even_tempered_grid(β_min, β_max, N)
     Δβ = (β_max - β_min) / (N - 1)
@@ -21,63 +31,53 @@ function even_tempered_grid(β_min, β_max, N)
 end
 
 # Calculation of Sg matrix elements
-function calc_Sg_uv(au, bu, av, bv, cache::GridIntegralCache)
+function calc_Sg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridIntegralCache)
     Sg_uv = 0.0
-    grid = cache.grid
     w = cache.weights
     S_grid = cache.S_grid
 
-    for i in eachindex(grid), j in eachindex(grid)
-        Giu = gumbel(grid[i], au, bu)
-        Gjv = gumbel(grid[j], av, bv)
-        Sg_uv += w[i] * w[j] * Giu * Gjv * S_grid[i, j]
+    for i in axes(G, 1), j in axes(G, 1)
+        Sg_uv += w[i] * w[j] * G[i, u] * G[j, v] * S_grid[i, j]
     end
     return Sg_uv
 end
 
 calc_Sg_uv(au, bu, av, bv, grid, weights; Z=2.0) =
-    calc_Sg_uv(au, bu, av, bv, build_grid_cache(grid, weights; Z=Z))
+    calc_Sg_uv(1, 2, eval_gumbel_matrix([au, av], [bu, bv], grid), build_grid_cache(grid, weights; Z=Z))
 
 # Calculation of hg matrix elements
-function calc_hg_uv(au, bu, av, bv, cache::GridIntegralCache)
+function calc_hg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridIntegralCache)
     hg_uv = 0.0
-    grid = cache.grid
     w = cache.weights
     h_grid = cache.h_grid
-    
-    for i in eachindex(grid), j in eachindex(grid)
-        Giu = gumbel(grid[i], au, bu)
-        Gjv = gumbel(grid[j], av, bv)
-        hg_uv += w[i] * w[j] * Giu * Gjv * h_grid[i, j]
+
+    for i in axes(G, 1), j in axes(G, 1)
+        hg_uv += w[i] * w[j] * G[i, u] * G[j, v] * h_grid[i, j]
     end
     return hg_uv
 end
 
 calc_hg_uv(au, bu, av, bv, grid, weights; Z=2.0) =
-    calc_hg_uv(au, bu, av, bv, build_grid_cache(grid, weights; Z=Z))
+    calc_hg_uv(1, 2, eval_gumbel_matrix([au, av], [bu, bv], grid), build_grid_cache(grid, weights; Z=Z))
 
 # Calculation of Veeg tensor elements
-function calc_Veeg_uvmn(au, bu, av, bv, am, bm, an, bn, cache::GridIntegralCache)
+function calc_Veeg_uvmn(u::Int, v::Int, m::Int, n::Int,
+                        G::AbstractMatrix{Float64}, cache::GridIntegralCache)
     Veeg_uvmn = 0.0
-    grid = cache.grid
     w = cache.weights
     Vee_grid = cache.Vee_grid
 
-    for i in eachindex(grid), j in eachindex(grid), k in eachindex(grid), l in eachindex(grid)
-        Giu = gumbel(grid[i], au, bu)
-        Gjv = gumbel(grid[j], av, bv)
-        Gkm = gumbel(grid[k], am, bm)
-        Gln = gumbel(grid[l], an, bn)
-
+    for i in axes(G, 1), j in axes(G, 1), k in axes(G, 1), l in axes(G, 1)
         Veeg_uvmn += w[i] * w[j] * w[k] * w[l] *
-                     Giu * Gjv * Gkm * Gln * Vee_grid[i, j, k, l]
+                     G[i, u] * G[j, v] * G[k, m] * G[l, n] * Vee_grid[i, j, k, l]
     end
     return Veeg_uvmn
 end
 
 calc_Veeg_uvmn(au, bu, av, bv, am, bm, an, bn, grid, weights; Z=2.0) =
-    calc_Veeg_uvmn(au, bu, av, bv, am, bm, an, bn, build_grid_cache(grid, weights; Z=Z))
-
+    calc_Veeg_uvmn(1, 2, 3, 4,
+                   eval_gumbel_matrix([au, av, am, an], [bu, bv, bm, bn], grid),
+                   build_grid_cache(grid, weights; Z=Z))
 
 function build_grid_cache(grid, weights; Z=2.0)
     N = length(grid)

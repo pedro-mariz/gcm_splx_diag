@@ -4,6 +4,7 @@ using LinearAlgebra
 function build_matrices(a::Vector{Float64}, b::Vector{Float64}, cache::GridIntegralCache)
     # Número de funções Gumbel
     Ng = length(a)
+    G = eval_gumbel_matrix(a, b, cache.grid)
 
     Sg = Matrix{Float64}(undef, Ng, Ng)
     hg = Matrix{Float64}(undef, Ng, Ng)
@@ -11,8 +12,8 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, cache::GridInteg
 
     # Building S and h blocks using diagonal symmetry
     for u in 1:Ng, v in 1:u
-        Sg_val = calc_Sg_uv(a[u], b[u], a[v], b[v], cache)
-        hg_val = calc_hg_uv(a[u], b[u], a[v], b[v], cache)
+        Sg_val = calc_Sg_uv(u, v, G, cache)
+        hg_val = calc_hg_uv(u, v, G, cache)
 
         # Assing to both diagonals
         Sg[u, v], Sg[v, u] = Sg_val, Sg_val
@@ -31,11 +32,7 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, cache::GridInteg
 
             # Calculate only if it is the upper diagonal block of tensor
             if uv >= mn
-                veeg_val = calc_Veeg_uvmn(
-                    a[u], b[u], a[v], b[v],
-                    a[m], b[m], a[n], b[n],
-                    cache
-                )
+                veeg_val = calc_Veeg_uvmn(u, v, m, n, G, cache)
 
                 # Assing all symmetric elements
                 Veeg[u, v, m, n] = veeg_val
