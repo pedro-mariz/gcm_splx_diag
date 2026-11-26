@@ -1,7 +1,7 @@
 using LinearAlgebra
 
 # Build matrices for SCF
-function build_matrices(a::Vector{Float64}, b::Vector{Float64}, cache::GridIntegralCache)
+function build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
     # Número de funções Gumbel
     Ng = length(a)
     G = eval_gumbel_matrix(a, b, cache.grid)
@@ -53,30 +53,36 @@ function build_matrices(a::Vector{Float64}, b::Vector{Float64}, cache::GridInteg
     return Sg, hg, Veeg
 end
 
-build_matrices(a::Vector{Float64}, b::Vector{Float64}, grid, weights; Z=2.0) =
+build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, grid, weights; Z=2.0) =
     build_matrices(a, b, build_grid_cache(grid, weights; Z=Z))
 
-function solve_lin_coef(Sg, hg, Veeg; max_iters=100, tol=1e-8)
+function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-8, scf_iters=nothing)
     N = size(hg, 1)
 
     # Initial guess: Fg = hg
     Fg = copy(hg)
+    P = Matrix{Float64}(undef, N, N)
 
-    # Solve the equation Fg*c = Sg*c*e
-    E_val, C = eigen(Fg, Sg)
-    
-    # Get 1s coeficients and density matrix
-    c = C[:, 1]
+    if c_init === nothing
+        _, C = eigen(Symmetric(Fg), Symmetric(Sg))
+        c = C[:, 1]
+    else
+        c = copy(c_init)
+    end
+
     c ./= sqrt(c' * Sg * c)
-    P = 2.0 * (c * c')
+    P .= 2.0 .* (c * c')
 
     E_total_old = 0.0
 
     # Start SCF loop
     for iter in 1:max_iters
+        if scf_iters !== nothing
+            scf_iters[] += 1
+        end
         # calculate new Fg
         Fg .= hg
-        for u in 1:N, v in 1:N
+        @inbounds for u in 1:N, v in 1:N
             g_uv = 0.0
             for m in 1:N, n in 1:N
                 g_uv += P[m, n] * (Veeg[u, v, m, n] - 0.5 * Veeg[u, m, v, n])
@@ -85,10 +91,10 @@ function solve_lin_coef(Sg, hg, Veeg; max_iters=100, tol=1e-8)
         end
 
         # Solve de equation for new c
-        E_val, C = eigen(Fg, Sg)
+        _, C = eigen(Symmetric(Fg), Symmetric(Sg))
         c = C[:, 1]
         c ./= sqrt(c' * Sg * c)
-        P = 2.0 * (c * c')
+        P .= 2.0 .* (c * c')
 
         # Calculate energy
         E_total = 0.5 * sum(P .* (hg + Fg))
@@ -105,24 +111,26 @@ function solve_lin_coef(Sg, hg, Veeg; max_iters=100, tol=1e-8)
     return E_total_old, c
 end
 
-function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache)
+function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing)
     Ng = length(params) ÷ 2
-    a = params[1:Ng]
-    b = params[Ng+1:end]
+    @views begin
+        a = params[1:Ng]
+        b = params[Ng+1:end]
+    end
 
-    if any(a .<= 1e-4)
+    if any(x -> x <= 1e-4, a)
         return 1e6, zeros(Ng)
     end
 
     Sg, hg, Veeg = build_matrices(a, b, cache)
-    return solve_lin_coef(Sg, hg, Veeg)
+    return solve_lin_coef(Sg, hg, Veeg; c_init=c_init, scf_iters=scf_iters)
 end
 
-evaluate_gcm(params::Vector{Float64}, grid, weights; Z=2.0) =
-    evaluate_gcm(params, build_grid_cache(grid, weights; Z=Z))
+evaluate_gcm(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing) =
+    evaluate_gcm(params, build_grid_cache(grid, weights; Z=Z); c_init=c_init, scf_iters=scf_iters)
 
-objective_energy(params::Vector{Float64}, cache::GridIntegralCache) =
-    first(evaluate_gcm(params, cache))
+objective_energy(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing) =
+    first(evaluate_gcm(params, cache; c_init=c_init, scf_iters=scf_iters))
 
-objective_energy(params::Vector{Float64}, grid, weights; Z=2.0) =
-    first(evaluate_gcm(params, grid, weights; Z=Z))
+objective_energy(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing) =
+    first(evaluate_gcm(params, grid, weights; Z=Z, c_init=c_init, scf_iters=scf_iters))

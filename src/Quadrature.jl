@@ -13,7 +13,7 @@ function eval_gumbel_matrix(a::AbstractVector{Float64}, b::AbstractVector{Float6
     N = length(grid)
     Ng = length(a)
     G = Matrix{Float64}(undef, N, Ng)
-    for u in 1:Ng, i in eachindex(grid)
+    @inbounds for u in 1:Ng, i in eachindex(grid)
         G[i, u] = gumbel(grid[i], a[u], b[u])
     end
     return G
@@ -36,7 +36,7 @@ function calc_Sg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridInteg
     w = cache.weights
     S_grid = cache.S_grid
 
-    for i in axes(G, 1), j in axes(G, 1)
+    @inbounds for i in axes(G, 1), j in axes(G, 1)
         Sg_uv += w[i] * w[j] * G[i, u] * G[j, v] * S_grid[i, j]
     end
     return Sg_uv
@@ -51,7 +51,7 @@ function calc_hg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridInteg
     w = cache.weights
     h_grid = cache.h_grid
 
-    for i in axes(G, 1), j in axes(G, 1)
+    @inbounds for i in axes(G, 1), j in axes(G, 1)
         hg_uv += w[i] * w[j] * G[i, u] * G[j, v] * h_grid[i, j]
     end
     return hg_uv
@@ -67,7 +67,7 @@ function calc_Veeg_uvmn(u::Int, v::Int, m::Int, n::Int,
     w = cache.weights
     Vee_grid = cache.Vee_grid
 
-    for i in axes(G, 1), j in axes(G, 1), k in axes(G, 1), l in axes(G, 1)
+    @inbounds for i in axes(G, 1), j in axes(G, 1), k in axes(G, 1), l in axes(G, 1)
         Veeg_uvmn += w[i] * w[j] * w[k] * w[l] *
                      G[i, u] * G[j, v] * G[k, m] * G[l, n] * Vee_grid[i, j, k, l]
     end
