@@ -1,7 +1,70 @@
 using LinearAlgebra
 
+function contract_veeg(WG::AbstractMatrix{Float64}, Vee_grid::Array{Float64, 4})
+    N, Ng = size(WG)
+    
+    # Contraction of first dimension: WG(N,Ng) * V(N,N,N,N) => C1(Ng,N,N,N)
+    M1 = reshape(Vee_grid, N, N^3)                  # V(N,N,N,N) => M1(N,N^3)
+    C1 = Matrix{Float64}(undef, Ng, N^3)
+    mul!(C1, WG', M1)                               # WG'(Ng,N) * M1(N,N^3) => C1(Ng, N^3)
+    R1 = reshape(C1, Ng, N, N, N)                   # C1(Ng,N^3) => R1(Ng,N,N,N)
+
+    # Contracion of second dimension: WG(N,Ng) * R1(Ng,N,N,N) => R1(Ng,N,N,Ng)
+    P2 = permutedims(R1, (2, 3, 4, 1))             # R1(Ng,N,N,N) => P2(N,N,N,Ng)
+    M2 = reshape(P2, N, N * N * Ng)                 # P2(N,N,N,Ng) => M2(N,N^2*Ng)
+    C2 = Matrix{Float64}(undef, Ng, N * N * Ng)
+    mul!(C2, WG', M2)                               # WG'(Ng,N) * M2(N,N^2*Ng) => C2(Ng, N^2*Ng)
+    R2 = reshape(C2, Ng, N, N, Ng)                  # C2(Ng,N^2*Ng) => R2(Ng,N,N,Ng)
+
+    # Contracion of second dimension: WG(N,Ng) * R2(Ng,N,N,Ng) => R3(Ng,N,Ng,Ng)
+    P3 = permutedims(R2, (2, 3, 4, 1))             # R2(Ng,N,N,Ng) => P3(N,N,Ng,Ng)
+    M3 = reshape(P3, N, N * Ng * Ng)                # P3(N,N,Ng,Ng) => M3(N,N*Ng^2)
+    C3 = Matrix{Float64}(undef, Ng, N * Ng * Ng)
+    mul!(C3, WG', M3)                               # WG'(Ng,N) * M3(N,N*Ng^2) => C3(Ng, N*Ng^2)
+    R3 = reshape(C3, Ng, N, Ng, Ng)                 # C3(Ng,N*Ng^2) => R3(Ng,N,Ng,Ng)
+
+    # Contracion of second dimension: WG(N,Ng) * R3(Ng,N,Ng,Ng) => R4(Ng,Ng,Ng,Ng)
+    P4 = permutedims(R3, (2, 3, 4, 1))             # R3(Ng,N,Ng,Ng) => P4(N,Ng,Ng,Ng)
+    M4 = reshape(P4, N, Ng * Ng * Ng)               # P4(N,Ng,Ng,Ng) => M4(N,Ng^3)
+    C4 = Matrix{Float64}(undef, Ng, Ng * Ng * Ng)
+    mul!(C4, WG', M4)                               # WG'(Ng,N) * M4(N,Ng^3) => C4(Ng, N*Ng^3)
+    R4 = reshape(C4, Ng, Ng, Ng, Ng)                # C4(Ng,Ng^3) => R4(Ng,Ng,Ng,Ng)
+
+    # Permute to go back to start
+    P5 = permutedims(R4, (2, 3, 4, 1))             # R4(Ng,Ng,Ng,Ng) => P5(Ng,Ng,Ng,Ng)
+
+    return P5
+end
+
+function build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache; use_tensor::Bool=true)
+    if use_tensor
+        return build_matrices_tensor(a, b, cache)
+    else
+        return build_matrices_loops(a, b, cache)
+    end
+end
+
+function build_matrices_tensor(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
+    Ng = length(a)
+    G = eval_gumbel_matrix(a, b, cache.grid)
+    WG = cache.weights .* G
+
+    tmp = Matrix{Float64}(undef, size(cache.S_grid, 1), Ng)
+
+    Sg = Matrix{Float64}(undef, Ng, Ng)
+    mul!(tmp, cache.S_grid, WG)
+    mul!(Sg, WG', tmp)
+
+    hg = Matrix{Float64}(undef, Ng, Ng)
+    mul!(tmp, cache.h_grid, WG)
+    mul!(hg, WG', tmp)
+
+    Veeg = contract_veeg(WG, cache.Vee_grid)
+    return Sg, hg, Veeg
+end
+
 # Build matrices for SCF
-function build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
+function build_matrices_loops(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
     # Número de funções Gumbel
     Ng = length(a)
     G = eval_gumbel_matrix(a, b, cache.grid)
@@ -122,7 +185,7 @@ function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache; c_init=
         return 1e6, zeros(Ng)
     end
 
-    Sg, hg, Veeg = build_matrices(a, b, cache)
+    Sg, hg, Veeg = build_matrices(a, b, cache, use_tensor=true)
     return solve_lin_coef(Sg, hg, Veeg; c_init=c_init, scf_iters=scf_iters)
 end
 
