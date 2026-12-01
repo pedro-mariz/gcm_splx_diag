@@ -119,7 +119,8 @@ end
 build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, grid, weights; Z=2.0) =
     build_matrices(a, b, build_grid_cache(grid, weights; Z=Z))
 
-function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-8, scf_iters=nothing)
+function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-13, scf_iters=nothing, scf_tol=nothing)
+    scf_tol = isnothing(scf_tol) ? 1e-8 : Float64(scf_tol)
     N = size(hg, 1)
 
     # Initial guess: Fg = hg
@@ -163,7 +164,7 @@ function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-8, s
         E_total = 0.5 * sum(P .* (hg + Fg))
 
         # Convergence check
-        if abs(E_total - E_total_old) < tol
+        if abs(E_total - E_total_old) < scf_tol
             return E_total, c
         end
 
@@ -174,26 +175,26 @@ function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-8, s
     return E_total_old, c
 end
 
-function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing)
+function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing, scf_tol=nothing)
     Ng = length(params) ÷ 2
     @views begin
         a = params[1:Ng]
         b = params[Ng+1:end]
     end
 
-    if any(x -> x <= 1e-4, a)
-        return 1e6, zeros(Ng)
-    end
+    # if any(x -> x <= 1e-4, a)
+    #     return 1e6, zeros(Ng)
+    # end
 
     Sg, hg, Veeg = build_matrices(a, b, cache, use_tensor=true)
     return solve_lin_coef(Sg, hg, Veeg; c_init=c_init, scf_iters=scf_iters)
 end
 
-evaluate_gcm(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing) =
-    evaluate_gcm(params, build_grid_cache(grid, weights; Z=Z); c_init=c_init, scf_iters=scf_iters)
+evaluate_gcm(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
+    evaluate_gcm(params, build_grid_cache(grid, weights; Z=Z); c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol)
 
-objective_energy(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing) =
-    first(evaluate_gcm(params, cache; c_init=c_init, scf_iters=scf_iters))
+objective_energy(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
+    first(evaluate_gcm(params, cache; c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol))
 
-objective_energy(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing) =
-    first(evaluate_gcm(params, grid, weights; Z=Z, c_init=c_init, scf_iters=scf_iters))
+objective_energy(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
+    first(evaluate_gcm(params, grid, weights; Z=Z, c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol))
