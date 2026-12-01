@@ -9,12 +9,26 @@ struct GridIntegralCache{V<:AbstractVector{Float64}, W<:AbstractVector{Float64},
     Vee_grid::T
 end
 
-function eval_gumbel_matrix(a::AbstractVector{Float64}, b::AbstractVector{Float64}, grid)
+"""
+Monta a matriz G (N × Ng) avaliando `kernel` na malha `grid`.
+`params` deve ter comprimento `nparams(kernel) * Ng`.
+"""
+function eval_basis_matrix(kernel::AbstractKernel,
+                           params::AbstractVector{<:Real},
+                           grid::AbstractVector{<:Real})
+    K = nparams(kernel)
+    @assert length(params) % K == 0 "length(params) ($(length(params))) não é múltiplo de nparams(kernel) ($K)."
+    Ng = length(params) ÷ K
     N = length(grid)
-    Ng = length(a)
+
+    P = reshape(params, K, Ng)
     G = Matrix{Float64}(undef, N, Ng)
-    @inbounds for u in 1:Ng, i in eachindex(grid)
-        G[i, u] = gumbel(grid[i], a[u], b[u])
+
+    @inbounds for u in 1:Ng
+        θu = @view P[:, u]
+        for i in 1:N
+            G[i, u] = Float64(eval_kernel(kernel, grid[i], θu))
+        end
     end
     return G
 end
@@ -22,11 +36,8 @@ end
 # Even-tempered quadrature
 function even_tempered_grid(β_min, β_max, N)
     Δβ = (β_max - β_min) / (N - 1)
-
     grid = range(β_min, β_max, length=N)
-
     weights = fill(Δβ, N)
-
     return grid, weights
 end
 
@@ -42,9 +53,6 @@ function calc_Sg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridInteg
     return Sg_uv
 end
 
-calc_Sg_uv(au, bu, av, bv, grid, weights; Z=2.0) =
-    calc_Sg_uv(1, 2, eval_gumbel_matrix([au, av], [bu, bv], grid), build_grid_cache(grid, weights; Z=Z))
-
 # Calculation of hg matrix elements
 function calc_hg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridIntegralCache)
     hg_uv = 0.0
@@ -56,9 +64,6 @@ function calc_hg_uv(u::Int, v::Int, G::AbstractMatrix{Float64}, cache::GridInteg
     end
     return hg_uv
 end
-
-calc_hg_uv(au, bu, av, bv, grid, weights; Z=2.0) =
-    calc_hg_uv(1, 2, eval_gumbel_matrix([au, av], [bu, bv], grid), build_grid_cache(grid, weights; Z=Z))
 
 # Calculation of Veeg tensor elements
 function calc_Veeg_uvmn(u::Int, v::Int, m::Int, n::Int,
@@ -73,11 +78,6 @@ function calc_Veeg_uvmn(u::Int, v::Int, m::Int, n::Int,
     end
     return Veeg_uvmn
 end
-
-calc_Veeg_uvmn(au, bu, av, bv, am, bm, an, bn, grid, weights; Z=2.0) =
-    calc_Veeg_uvmn(1, 2, 3, 4,
-                   eval_gumbel_matrix([au, av, am, an], [bu, bv, bm, bn], grid),
-                   build_grid_cache(grid, weights; Z=Z))
 
 function build_grid_cache(grid, weights; Z=2.0)
     N = length(grid)
@@ -97,4 +97,3 @@ function build_grid_cache(grid, weights; Z=2.0)
 
     return GridIntegralCache(grid, weights, α, S_grid, h_grid, Vee_grid)
 end
-

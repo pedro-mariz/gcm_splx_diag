@@ -36,17 +36,22 @@ function contract_veeg(WG::AbstractMatrix{Float64}, Vee_grid::Array{Float64, 4})
     return P5
 end
 
-function build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache; use_tensor::Bool=true)
+function build_matrices(kernel::AbstractKernel,
+                        params::AbstractVector{<:Real},
+                        cache::GridIntegralCache;
+                        use_tensor::Bool=true)
     if use_tensor
-        return build_matrices_tensor(a, b, cache)
+        return build_matrices_tensor(kernel, params, cache)
     else
-        return build_matrices_loops(a, b, cache)
+        return build_matrices_loops(kernel, params, cache)
     end
 end
 
-function build_matrices_tensor(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
-    Ng = length(a)
-    G = eval_gumbel_matrix(a, b, cache.grid)
+function build_matrices_tensor(kernel::AbstractKernel,
+                               params::AbstractVector{<:Real},
+                               cache::GridIntegralCache)
+    G = eval_basis_matrix(kernel, params, cache.grid)
+    Ng = size(G, 2)
     WG = cache.weights .* G
 
     tmp = Matrix{Float64}(undef, size(cache.S_grid, 1), Ng)
@@ -64,10 +69,11 @@ function build_matrices_tensor(a::AbstractVector{Float64}, b::AbstractVector{Flo
 end
 
 # Build matrices for SCF
-function build_matrices_loops(a::AbstractVector{Float64}, b::AbstractVector{Float64}, cache::GridIntegralCache)
-    # Número de funções Gumbel
-    Ng = length(a)
-    G = eval_gumbel_matrix(a, b, cache.grid)
+function build_matrices_loops(kernel::AbstractKernel,
+                              params::AbstractVector{<:Real},
+                              cache::GridIntegralCache)
+    G = eval_basis_matrix(kernel, params, cache.grid)
+    Ng = size(G, 2)
 
     Sg = Matrix{Float64}(undef, Ng, Ng)
     hg = Matrix{Float64}(undef, Ng, Ng)
@@ -78,22 +84,20 @@ function build_matrices_loops(a::AbstractVector{Float64}, b::AbstractVector{Floa
         Sg_val = calc_Sg_uv(u, v, G, cache)
         hg_val = calc_hg_uv(u, v, G, cache)
 
-        # Assing to both diagonals
         Sg[u, v], Sg[v, u] = Sg_val, Sg_val
         hg[u, v], hg[v, u] = hg_val, hg_val
-    end # uv
+    end
 
     for u in 1:Ng, v in 1:u
         # Triangular index for (u,v), same as counting up all pairs such that v <= u.
         # Its a geometric series for the number of elements in each line (below the diagonal):
         # [sum up to (u - 1)] (number of elements in lines before) plus [v] (number of elements in the current line)
         uv = (u * (u - 1)) ÷ 2 + v
-
         for m in 1:Ng, n in 1:m
             # Triangular index for (m,n)
-            mn = (m * (m - 1)) ÷ 2 + n
 
             # Calculate only if it is the upper diagonal block of tensor
+            mn = (m * (m - 1)) ÷ 2 + n
             if uv >= mn
                 veeg_val = calc_Veeg_uvmn(u, v, m, n, G, cache)
 
@@ -109,18 +113,15 @@ function build_matrices_loops(a::AbstractVector{Float64}, b::AbstractVector{Floa
                 Veeg[n, m, u, v] = veeg_val
                 Veeg[m, n, v, u] = veeg_val
                 Veeg[n, m, v, u] = veeg_val
-            end # uv >= mn
-        end # mn
-    end # uv
+            end
+        end
+    end
 
     return Sg, hg, Veeg
 end
 
-build_matrices(a::AbstractVector{Float64}, b::AbstractVector{Float64}, grid, weights; Z=2.0) =
-    build_matrices(a, b, build_grid_cache(grid, weights; Z=Z))
-
-function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-13, scf_iters=nothing, scf_tol=nothing)
-    scf_tol = isnothing(scf_tol) ? 1e-8 : Float64(scf_tol)
+function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, scf_iters=nothing, scf_tol=nothing)
+    scf_tol_eff = isnothing(scf_tol) ? 1e-8 : Float64(scf_tol)
     N = size(hg, 1)
 
     # Initial guess: Fg = hg
@@ -164,7 +165,7 @@ function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-13, 
         E_total = 0.5 * sum(P .* (hg + Fg))
 
         # Convergence check
-        if abs(E_total - E_total_old) < scf_tol
+        if abs(E_total - E_total_old) < scf_tol_eff
             return E_total, c
         end
 
@@ -175,26 +176,18 @@ function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, tol=1e-13, 
     return E_total_old, c
 end
 
-function evaluate_gcm(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing, scf_tol=nothing)
-    Ng = length(params) ÷ 2
-    @views begin
-        a = params[1:Ng]
-        b = params[Ng+1:end]
-    end
-
-    # if any(x -> x <= 1e-4, a)
-    #     return 1e6, zeros(Ng)
-    # end
-
-    Sg, hg, Veeg = build_matrices(a, b, cache, use_tensor=true)
-    return solve_lin_coef(Sg, hg, Veeg; c_init=c_init, scf_iters=scf_iters)
+function evaluate_gcm(params::AbstractVector{<:Real}, cache::GridIntegralCache;
+                      kernel::AbstractKernel=GumbelKernel(),
+                      c_init=nothing, scf_iters=nothing, scf_tol=nothing,
+                      use_tensor::Bool=true)
+    Sg, hg, Veeg = build_matrices(kernel, params, cache; use_tensor=use_tensor)
+    E, c = solve_lin_coef(Sg, hg, Veeg; c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol)
+    return E, c
 end
 
-evaluate_gcm(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
-    evaluate_gcm(params, build_grid_cache(grid, weights; Z=Z); c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol)
-
-objective_energy(params::Vector{Float64}, cache::GridIntegralCache; c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
-    first(evaluate_gcm(params, cache; c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol))
-
-objective_energy(params::Vector{Float64}, grid, weights; Z=2.0, c_init=nothing, scf_iters=nothing, scf_tol=nothing) =
-    first(evaluate_gcm(params, grid, weights; Z=Z, c_init=c_init, scf_iters=scf_iters, scf_tol=scf_tol))
+objective_energy(params::AbstractVector{<:Real}, cache::GridIntegralCache;
+                 kernel::AbstractKernel=GumbelKernel(),
+                 c_init=nothing, scf_iters=nothing, scf_tol=nothing,
+                 use_tensor::Bool=true) =
+    first(evaluate_gcm(params, cache; kernel=kernel, c_init=c_init,
+                       scf_iters=scf_iters, scf_tol=scf_tol, use_tensor=use_tensor))
