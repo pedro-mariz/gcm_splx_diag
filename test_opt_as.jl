@@ -5,13 +5,11 @@ using Revise
 using Optim
 using gcm_splx_diag
 
+
 function get_output_params(result, cache)
     params = result.minimizer
-    if size(p0_fixed, 1) > 0
-        params = reshape([reshape(p0_fixed, :, 2); reshape(params, :, 2)], :, 1)[:]
-    end
-    c = evaluate_gcm(params, cache)[2]
-    params = [c reshape(params, :, 2)]
+    c = evaluate_gcm(params, cache, kernel=kernel)[2]
+    params = [c reshape(params, :, nparams(kernel))]
     p = sortperm(@view params[:, end])
     return params[p, :]
 end
@@ -20,16 +18,18 @@ end
 grid, weights = even_tempered_grid(-7.0, 25.0, 50)
 cache = build_grid_cache(grid, weights; Z=2.0)
 
-# p0 = [ 0.8,  1.0,  1.2,  1.4,  2.0,  2.2,  2.4,  2.6,  2.8,
-#       -2.0, -1.0, -0.5,  0.0,  1.0,  2.0,  3.0,  4.0,  5.0]
-p0_fixed = [  0.0685811, 0.0216768, -0.34859, 0.147534, -0.037658,
-              -0.729619, -0.654867, 0.199816,  0.713223, 4.83237]
-p0 = [ 1.0, 0.0, 
-       -1.5, 2.5]
+kernel = AsGumbelKernel()
+
+a1 = [-0.15, 0.06, 0.25]
+a2 = [-0.1, 0.01, 0.2]
+b  = [-0.15, 0.1, 1.6]
+
+p0 = [a1; a2; b]
+p0_fixed = []
 opts = Optim.Options(
     iterations = 300,
     f_abstol = 1e-12,
-    x_abstol = 1e-8,
+    x_abstol = 1e-10,
     show_trace = true,
     show_every = 50
 )
@@ -39,7 +39,7 @@ function obj(p)
     if size(p0_fixed, 1) > 0
         p = reshape([reshape(p0_fixed, :, 2); reshape(p, :, 2)], :, 1)[:]
     end
-    E, _ = evaluate_gcm(p, cache, scf_tol=1e-12)
+    E, _ = evaluate_gcm(p, cache, kernel=kernel, scf_tol=1e-14)
     return E
 end
 

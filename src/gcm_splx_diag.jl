@@ -11,7 +11,7 @@ include("Optimization.jl")
 
 # Exported public API
 export S_int, T_int, Vn_int, Vee_int, h_int, GridIntegralCache, build_grid_cache,
-       AbstractKernel, GumbelKernel, nparams, eval_kernel, eval_basis_matrix,
+       AbstractKernel, GumbelKernel, AsGumbelKernel, nparams, eval_kernel, eval_basis_matrix,
        even_tempered_grid, calc_Sg_uv, calc_hg_uv, calc_Veeg_uvmn,
        build_matrices, solve_lin_coef, evaluate_gcm, objective_energy
 

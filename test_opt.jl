@@ -5,8 +5,6 @@ using Revise
 using Optim
 using gcm_splx_diag
 
-kernel = GumbelKernel()
-
 function get_output_params(result, cache)
     params = result.minimizer
     c = evaluate_gcm(params, cache, kernel=kernel)[2]
@@ -19,11 +17,12 @@ end
 grid, weights = even_tempered_grid(-7.0, 25.0, 50)
 cache = build_grid_cache(grid, weights; Z=2.0)
 
-# p0 = [ 0.8,  1.0,  1.2,  1.4,  2.0,  2.2,  2.4,  2.6,  2.8,
-#       -2.0, -1.0, -0.5,  0.0,  1.0,  2.0,  3.0,  4.0,  5.0]
-p0_fixed = []
-p0 = [  0.0, 0.0, 0.0,
-       -0.3, 0.7, 1.7]
+kernel = GumbelKernel()
+
+a = [0.0, -0.16, 0.1]
+b = [-1.5, 0.34, 1.6]
+
+p0 = [a; b]
 opts = Optim.Options(
     iterations = 300,
     f_abstol = 1e-12,
@@ -34,9 +33,6 @@ opts = Optim.Options(
 
 function obj(p)
     # n_evals_base[] += 1
-    if size(p0_fixed, 1) > 0
-        p = reshape([reshape(p0_fixed, :, 2); reshape(p, :, 2)], :, 1)[:]
-    end
     E, _ = evaluate_gcm(p, cache, kernel=kernel, scf_tol=1e-14)
     return E
 end
