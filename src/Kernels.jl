@@ -13,11 +13,14 @@ eval_kernel(::AbstractKernel, β::Real, θ::AbstractVector{<:Real}) =
 
 # Normalized Gumbel, used in multiple Kernels
 function _gumbel_norm(β::Real, a::Real, b::Real)
-    inv_ea = exp(-a)
-    b_cor = b - inv_ea * ( a + log(2.0) )
-    N = exp( 0.5 * inv_ea * (a + log(2.0) + 1.0) )
-    z = β - b_cor
-    return N * exp(-0.5 * z - exp(- z/inv_ea))
+    T = float(promote_type(typeof(β), typeof(a), typeof(b)))
+    β_t, a_t, b_t = T(β), T(a), T(b)
+    log2_t = log(T(2))
+    inv_ea = exp(-a_t)
+    b_cor = b_t - inv_ea * ( a_t + log2_t )
+    N = exp( T(0.5) * inv_ea * (a_t + log2_t + one(T) ) )
+    z = β_t - b_cor
+    return N * exp(-T(0.5) * z - exp(- z/inv_ea))
 end
 
 # Kernel Gumbel padrão (2 parâmetros por função de base: [a, b])
@@ -26,9 +29,8 @@ struct GumbelKernel <: AbstractKernel end
 nparams(::GumbelKernel) = 2
 
 function eval_kernel(::GumbelKernel, β::Real, θ::AbstractVector{<:Real})
-    a = θ[1]
-    b = θ[2]
-    return _gumbel_norm(β, a, b)
+    T = float(promote_type(typeof(β), eltype(θ)))
+    return _gumbel_norm(T(β), T(θ[1]), T(θ[2]))
 end
 
 # Kernel Gumbe assimétrico (2 parâmeotros de escala e 1 de posição [a1, a2, b])
@@ -37,9 +39,9 @@ struct AsGumbelKernel <: AbstractKernel end
 nparams(::AsGumbelKernel) = 3
 
 function eval_kernel(::AsGumbelKernel, β::Real, θ::AbstractVector{<:Real})
-    a1 = θ[1]
-    a2 = θ[2]
-    b  = θ[3]
-    a  = β < b ? a1 : a2
-    return _gumbel_norm(β, a, b)
+    T = float(promote_type(typeof(β), eltype(θ)))
+    β_t = T(β)
+    a1, a2, b = T(θ[1]), T(θ[2]), T(θ[3])
+    a = β_t < b ? a1 : a2
+    return _gumbel_norm(β_t, a, b)
 end

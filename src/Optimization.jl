@@ -1,37 +1,105 @@
 using LinearAlgebra
 
-function contract_veeg(WG::AbstractMatrix{Float64}, Vee_grid::Array{Float64, 4})
-    N, Ng = size(WG)
+function _jacobi_eigen_generic(A::AbstractMatrix{T};
+                               max_sweeps::Int=120,
+                               tol::T=T(eps(T))^2) where {T<:AbstractFloat}
+    n = size(A, 1)
+    D = Matrix{T}(A)
+    V = Matrix{T}(I, n, n)
+    two = T(2.0)
+    one_t = one(T)
+    zero_t = zero(T)
+
+    for _ in 1:max_sweeps
+        max_val = zero_t
+        p, q = 1, 2
+        for i in 1:(n - 1), j in (i + 1):n
+            val = abs(D[i, j])
+            if val > max_val
+                max_val = val
+                p, q = i, j
+            end
+        end
+        if max_val <= tol
+            break
+        end
+
+        app, aqq, apq = D[p, p], D[q, q], D[p, q]
+        τ = (aqq - app) / (two * apq)
+        t = τ >= zero_t ? inv(τ + sqrt(one_t + τ^2)) : -inv(-τ + sqrt(one_t + τ^2))
+        c = inv(sqrt(one_t + t^2))
+        s = t * c
+
+        for k in 1:n
+            if k != p && k != q
+                dkp, dkq = D[k, p], D[k, q]
+                D[k, p] = D[p, k] = c * dkp - s * dkq
+                D[k, q] = D[q, k] = s * dkp + c * dkq
+            end
+        end
+        D[p, p] = app - t * apq
+        D[q, q] = aqq + t * apq
+        D[p, q] = D[q, p] = zero_t
+
+        for k in 1:n
+            vkp, vkq = V[k, p], V[k, q]
+            V[k, p] = c * vkp - s * vkq
+            V[k, q] = s * vkp + c * vkq
+        end
+    end
+
+    vals = diag(D)
+    order = sortperm(vals)
+    return vals[order], V[:, order]
+end
+
+function _gen_eigen_lowest(F::AbstractMatrix{T}, S::AbstractMatrix{T}) where {T<:LinearAlgebra.BlasFloat}
+    _, C = eigen(Symmetric(F), Symmetric(S))
+    return C[:, 1]
+end
+
+function _gen_eigen_lowest(F::AbstractMatrix{T}, S::AbstractMatrix{T}) where {T<:AbstractFloat}
+    L = cholesky(Symmetric(Matrix{T}(S))).L
+    F_tilde = Matrix{T}((L \ Matrix{T}(F)) / L')
+    _, vecs_tilde = _jacobi_eigen_generic(F_tilde)
+    return L' \ vecs_tilde[:, 1]
+end
+
+function contract_veeg(WG::AbstractMatrix{T1}, Vee_grid::AbstractArray{T2, 4}) where {T1<:Real, T2<:Real}
+    T = float(promote_type(T1, T2))
+    WG_t = Matrix{T}(WG)
+    V_t = Array{T, 4}(Vee_grid)
+    N, Ng = size(WG_t)
     
     # Contraction of first dimension: WG(N,Ng) * V(N,N,N,N) => C1(Ng,N,N,N)
-    M1 = reshape(Vee_grid, N, N^3)                  # V(N,N,N,N) => M1(N,N^3)
-    C1 = Matrix{Float64}(undef, Ng, N^3)
-    mul!(C1, WG', M1)                               # WG'(Ng,N) * M1(N,N^3) => C1(Ng, N^3)
+    M1 = reshape(V_t, N, N^3)                       # V(N,N,N,N) => M1(N,N^3)
+    C1 = Matrix{T}(undef, Ng, N^3)
+    mul!(C1, WG_t', M1)                             # WG'(Ng,N) * M1(N,N^3) => C1(Ng, N^3)
     R1 = reshape(C1, Ng, N, N, N)                   # C1(Ng,N^3) => R1(Ng,N,N,N)
 
     # Contracion of second dimension: WG(N,Ng) * R1(Ng,N,N,N) => R1(Ng,N,N,Ng)
-    P2 = permutedims(R1, (2, 3, 4, 1))             # R1(Ng,N,N,N) => P2(N,N,N,Ng)
+    P2 = permutedims(R1, (2, 3, 4, 1))              # R1(Ng,N,N,N) => P2(N,N,N,Ng)
     M2 = reshape(P2, N, N * N * Ng)                 # P2(N,N,N,Ng) => M2(N,N^2*Ng)
-    C2 = Matrix{Float64}(undef, Ng, N * N * Ng)
-    mul!(C2, WG', M2)                               # WG'(Ng,N) * M2(N,N^2*Ng) => C2(Ng, N^2*Ng)
+    C2 = Matrix{T}(undef, Ng, N * N * Ng)
+    mul!(C2, WG_t', M2)                             # WG'(Ng,N) * M2(N,N^2*Ng) => C2(Ng, N^2*Ng)
     R2 = reshape(C2, Ng, N, N, Ng)                  # C2(Ng,N^2*Ng) => R2(Ng,N,N,Ng)
 
     # Contracion of second dimension: WG(N,Ng) * R2(Ng,N,N,Ng) => R3(Ng,N,Ng,Ng)
-    P3 = permutedims(R2, (2, 3, 4, 1))             # R2(Ng,N,N,Ng) => P3(N,N,Ng,Ng)
+    P3 = permutedims(R2, (2, 3, 4, 1))              # R2(Ng,N,N,Ng) => P3(N,N,Ng,Ng)
     M3 = reshape(P3, N, N * Ng * Ng)                # P3(N,N,Ng,Ng) => M3(N,N*Ng^2)
-    C3 = Matrix{Float64}(undef, Ng, N * Ng * Ng)
-    mul!(C3, WG', M3)                               # WG'(Ng,N) * M3(N,N*Ng^2) => C3(Ng, N*Ng^2)
+    C3 = Matrix{T}(undef, Ng, N * Ng * Ng)
+    mul!(C3, WG_t', M3)                             # WG'(Ng,N) * M3(N,N*Ng^2) => C3(Ng, N*Ng^2)
     R3 = reshape(C3, Ng, N, Ng, Ng)                 # C3(Ng,N*Ng^2) => R3(Ng,N,Ng,Ng)
 
     # Contracion of second dimension: WG(N,Ng) * R3(Ng,N,Ng,Ng) => R4(Ng,Ng,Ng,Ng)
-    P4 = permutedims(R3, (2, 3, 4, 1))             # R3(Ng,N,Ng,Ng) => P4(N,Ng,Ng,Ng)
+    P4 = permutedims(R3, (2, 3, 4, 1))              # R3(Ng,N,Ng,Ng) => P4(N,Ng,Ng,Ng)
     M4 = reshape(P4, N, Ng * Ng * Ng)               # P4(N,Ng,Ng,Ng) => M4(N,Ng^3)
-    C4 = Matrix{Float64}(undef, Ng, Ng * Ng * Ng)
-    mul!(C4, WG', M4)                               # WG'(Ng,N) * M4(N,Ng^3) => C4(Ng, N*Ng^3)
+    C4 = Matrix{T}(undef, Ng, Ng * Ng * Ng)
+    mul!(C4, WG_t', M4)                             # WG'(Ng,N) * M4(N,Ng^3) => C4(Ng, N*Ng^3)
     R4 = reshape(C4, Ng, Ng, Ng, Ng)                # C4(Ng,Ng^3) => R4(Ng,Ng,Ng,Ng)
 
     # Permute to go back to start
-    P5 = permutedims(R4, (2, 3, 4, 1))             # R4(Ng,Ng,Ng,Ng) => P5(Ng,Ng,Ng,Ng)
+    P5 = permutedims(R4, (2, 3, 4, 1))              # R4(Ng,Ng,Ng,Ng) => P5(Ng,Ng,Ng,Ng)
 
     return P5
 end
@@ -51,17 +119,20 @@ function build_matrices_tensor(kernel::AbstractKernel,
                                params::AbstractVector{<:Real},
                                cache::GridIntegralCache)
     G = eval_basis_matrix(kernel, params, cache.grid)
-    Ng = size(G, 2)
-    WG = cache.weights .* G
+    T = promote_type(eltype(G), eltype(cache.weights), eltype(cache.S_grid),
+                     eltype(cache.h_grid), eltype(cache.Vee_grid))
+    G_t = Matrix{T}(G)
+    Ng = size(G_t, 2)
+    WG = cache.weights .* G_t
 
-    tmp = Matrix{Float64}(undef, size(cache.S_grid, 1), Ng)
+    tmp = Matrix{T}(undef, size(cache.S_grid, 1), Ng)
 
-    Sg = Matrix{Float64}(undef, Ng, Ng)
-    mul!(tmp, cache.S_grid, WG)
+    Sg = Matrix{T}(undef, Ng, Ng)
+    mul!(tmp, Matrix{T}(cache.S_grid), WG)
     mul!(Sg, WG', tmp)
 
-    hg = Matrix{Float64}(undef, Ng, Ng)
-    mul!(tmp, cache.h_grid, WG)
+    hg = Matrix{T}(undef, Ng, Ng)
+    mul!(tmp, Matrix{T}(cache.h_grid), WG)
     mul!(hg, WG', tmp)
 
     Veeg = contract_veeg(WG, cache.Vee_grid)
@@ -73,16 +144,19 @@ function build_matrices_loops(kernel::AbstractKernel,
                               params::AbstractVector{<:Real},
                               cache::GridIntegralCache)
     G = eval_basis_matrix(kernel, params, cache.grid)
+    T = promote_type(eltype(G), eltype(cache.weights), eltype(cache.S_grid),
+                     eltype(cache.h_grid), eltype(cache.Vee_grid))
+    G_t = Matrix{T}(G)
     Ng = size(G, 2)
 
-    Sg = Matrix{Float64}(undef, Ng, Ng)
-    hg = Matrix{Float64}(undef, Ng, Ng)
-    Veeg = Array{Float64, 4}(undef, Ng, Ng, Ng, Ng)
+    Sg = Matrix{T}(undef, Ng, Ng)
+    hg = Matrix{T}(undef, Ng, Ng)
+    Veeg = Array{T, 4}(undef, Ng, Ng, Ng, Ng)
 
     # Building S and h blocks using diagonal symmetry
     for u in 1:Ng, v in 1:u
-        Sg_val = calc_Sg_uv(u, v, G, cache)
-        hg_val = calc_hg_uv(u, v, G, cache)
+        Sg_val = T(calc_Sg_uv(u, v, G, cache))
+        hg_val = T(calc_hg_uv(u, v, G, cache))
 
         Sg[u, v], Sg[v, u] = Sg_val, Sg_val
         hg[u, v], hg[v, u] = hg_val, hg_val
@@ -99,7 +173,7 @@ function build_matrices_loops(kernel::AbstractKernel,
             # Calculate only if it is the upper diagonal block of tensor
             mn = (m * (m - 1)) ÷ 2 + n
             if uv >= mn
-                veeg_val = calc_Veeg_uvmn(u, v, m, n, G, cache)
+                veeg_val = T(calc_Veeg_uvmn(u, v, m, n, G_t, cache))
 
                 # Assing all symmetric elements
                 Veeg[u, v, m, n] = veeg_val
@@ -120,49 +194,58 @@ function build_matrices_loops(kernel::AbstractKernel,
     return Sg, hg, Veeg
 end
 
-function solve_lin_coef(Sg, hg, Veeg; c_init=nothing, max_iters=100, scf_iters=nothing, scf_tol=nothing)
+function solve_lin_coef(Sg::AbstractMatrix{<:Real},
+                        hg::AbstractMatrix{<:Real},
+                        Veeg::AbstractArray{<:Real, 4};
+                        c_init=nothing, max_iters::Int=100,
+                        scf_iters=nothing, scf_tol=nothing)
+    T = float(promote_type(eltype(Sg), eltype(hg), eltype(Veeg)))
+    Sg_t = Matrix{T}(Sg)
+    hg_t = Matrix{T}(hg)
+    Veeg_t = Array{T, 4}(Veeg)
+
     scf_tol_eff = isnothing(scf_tol) ? 1e-8 : Float64(scf_tol)
-    N = size(hg, 1)
+    N = size(hg_t, 1)
 
     # Initial guess: Fg = hg
-    Fg = copy(hg)
-    P = Matrix{Float64}(undef, N, N)
+    Fg = copy(hg_t)
+    P = Matrix{T}(undef, N, N)
+    two_t = T(2.0)
+    half_t = T(0.5)
 
-    if c_init === nothing
-        _, C = eigen(Symmetric(Fg), Symmetric(Sg))
-        c = C[:, 1]
+    c = if c_init === nothing
+        _gen_eigen_lowest(Fg, Sg_t)
     else
-        c = copy(c_init)
+        Vector{T}(c_init)
     end
 
-    c ./= sqrt(c' * Sg * c)
-    P .= 2.0 .* (c * c')
+    c ./= sqrt(real(dot(c, Sg_t * c)))
+    P .= two_t .* (c * c')
 
-    E_total_old = 0.0
+    E_total_old = zero(T)
 
     # Start SCF loop
-    for iter in 1:max_iters
+    for _ in 1:max_iters
         if scf_iters !== nothing
             scf_iters[] += 1
         end
         # calculate new Fg
-        Fg .= hg
+        Fg .= hg_t
         @inbounds for u in 1:N, v in 1:N
-            g_uv = 0.0
+            g_uv = zero(T)
             for m in 1:N, n in 1:N
-                g_uv += P[m, n] * (Veeg[u, v, m, n] - 0.5 * Veeg[u, m, v, n])
+                g_uv += P[m, n] * (Veeg_t[u, v, m, n] - half_t * Veeg_t[u, m, v, n])
             end
             Fg[u, v] += g_uv
         end
 
         # Solve de equation for new c
-        _, C = eigen(Symmetric(Fg), Symmetric(Sg))
-        c = C[:, 1]
-        c ./= sqrt(c' * Sg * c)
-        P .= 2.0 .* (c * c')
+        c = _gen_eigen_lowest(Fg, Sg_t)
+        c ./= sqrt(real(dot(c, Sg_t * c)))
+        P .= two_t .* (c * c')
 
         # Calculate energy
-        E_total = 0.5 * sum(P .* (hg + Fg))
+        E_total = half_t * sum(P .* (hg_t + Fg))
 
         # Convergence check
         if abs(E_total - E_total_old) < scf_tol_eff

@@ -1,14 +1,32 @@
 # Superposition S (ss)
-S_int(αi, αj) = ( π / (αi + αj) ) ^ 1.5
+function S_int(αi::Real, αj::Real)
+    T = float(promote_type(typeof(αi), typeof(αj)))
+    return (T(π) / (T(αi) + T(αj))) ^ T(1.5)
+end
 
 # Kinetic term T (ss)
-T_int(αi, αj) = 3.0 * (αi * αj) / (αi + αj) * S_int(αi, αj)
+function T_int(αi::Real, αj::Real)
+    T = float(promote_type(typeof(αi), typeof(αj)))
+    a1, a2 = T(αi), T(αj)
+    return T(3.0) * (a1 * a2) / (a1 + a2) * S_int(a1, a2)
+end
 
 # Nuclear attraction Vn (ss)
-Vn_int(αi, αj; Z=2.0) = - 2.0 * π * Z / (αi + αj)
+function Vn_int(αi::Real, αj::Real; Z::Real=2.0)
+    T = float(promote_type(typeof(αi), typeof(αj), typeof(Z)))
+    return -T(2.0) * T(π) * T(Z) / (T(αi) + T(αj))
+end
 
 # Electron repulsion Vee (ssss)
-Vee_int(αi, αj, αk, αl) = 2.0 * π ^2.5 / (αi + αj) / (αk + αl) / sqrt(αi + αj + αk + αl)
+function Vee_int(αi::Real, αj::Real, αk::Real, αl::Real)
+    T = float(promote_type(typeof(αi), typeof(αj), typeof(αk), typeof(αl)))
+    a1, a2, a3, a4 = T(αi), T(αj), T(αk), T(αl)
+    return T(2.0) * (T(π) ^ T(2.5)) / (a1 + a2) / (a3 + a4) / sqrt(a1 + a2 + a3 + a4)
+end
 
 # Hamiltonian for single electron
-h_int(αi, αj; Z=2.0) = T_int(αi, αj) + Vn_int(αi, αj; Z=Z)
+function h_int(αi::Real, αj::Real; Z::Real=2.0)
+    T = float(promote_type(typeof(αi), typeof(αj), typeof(Z)))
+    a1, a2, z_t = T(αi), T(αj), T(Z)
+    return T_int(a1, a2) + Vn_int(a1, a2; Z=z_t)
+end
